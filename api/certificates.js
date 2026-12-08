@@ -25,8 +25,11 @@ export default async function handler(req) {
   }
 
   try {
+    const url = new URL(req.url);
+    const isFresh = url.searchParams.get("fresh") === "1";
     const endpoint = `${supabaseUrl.replace(/\/$/, "")}/rest/v1/certificates?select=*&order=sort_order.asc,issue_date.desc`;
     const res = await fetch(endpoint, {
+      cache: "no-store",
       headers: {
         apikey: supabaseKey,
         Authorization: `Bearer ${supabaseKey}`,
@@ -46,7 +49,9 @@ export default async function handler(req) {
       status: 200,
       headers: {
         "Content-Type": "application/json",
-        "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
+        "Cache-Control": isFresh
+          ? "no-store"
+          : "public, s-maxage=60, stale-while-revalidate=300",
       },
     });
   } catch (err) {
