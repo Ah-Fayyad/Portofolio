@@ -93,40 +93,119 @@ export function matchOrganizationLogo(orgName) {
   return null;
 }
 
+const CERT_CACHE_KEY = "portfolio_certificates_cache_v1";
+
+function mapCertificateRow(certificate, index) {
+  let skills = [];
+  if (Array.isArray(certificate.skills)) {
+    skills = certificate.skills;
+  } else if (typeof certificate.skills === "string" && certificate.skills.trim()) {
+    try {
+      skills = JSON.parse(certificate.skills);
+    } catch {
+      skills = [];
+    }
+  }
+
+  return {
+    id: certificate.id,
+    title: certificate.title,
+    issuer: certificate.issuer,
+    issuerLogo: certificate.issuer_logo || matchOrganizationLogo(certificate.issuer),
+    issueDate: certificate.issue_date,
+    expirationDate: certificate.expiration_date,
+    category: certificate.category || "General",
+    description: certificate.description,
+    skills,
+    credentialId: certificate.credential_id,
+    credentialUrl: certificate.credential_url,
+    imageUrl: certificate.image_url,
+    featured: Boolean(certificate.featured),
+    sortOrder: Number.isFinite(certificate.sort_order)
+      ? certificate.sort_order
+      : index
+  };
+}
+
+function readCachedCertificates() {
+  try {
+    const raw = localStorage.getItem(CERT_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedCertificates(certs) {
+  try {
+    const serialized = JSON.stringify(certs);
+    if (serialized.length < 2 * 1024 * 1024) {
+      localStorage.setItem(CERT_CACHE_KEY, serialized);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 /**
  * Public & Admin Certificate API
  */
 export const CertificateService = {
+  getCached() {
+    return readCachedCertificates();
+  },
+
   async getAll() {
-    const client = requireSupabase();
-    const { data, error } = await client
-      .from("certificates")
-      .select("*")
-      .order("sort_order", { ascending: true })
-      .order("issue_date", { ascending: false });
+    const fetchDirect = async () => {
+      const client = requireSupabase();
+      const { data, error } = await client
+        .from("certificates")
+        .select("*")
+        .order("sort_order", { ascending: true })
+        .order("issue_date", { ascending: false });
 
-    if (error) throw new Error(`Could not load certificates from Supabase: ${error.message}`);
+      if (error) throw new Error(`Could not load certificates from Supabase: ${error.message}`);
+      return (data || []).map(mapCertificateRow);
+    };
 
-    return (data || []).map((certificate, index) => ({
-      id: certificate.id,
-      title: certificate.title,
-      issuer: certificate.issuer,
-      issuerLogo: certificate.issuer_logo || matchOrganizationLogo(certificate.issuer),
-      issueDate: certificate.issue_date,
-      expirationDate: certificate.expiration_date,
-      category: certificate.category || "General",
-      description: certificate.description,
-      skills: Array.isArray(certificate.skills)
-        ? certificate.skills
-        : JSON.parse(certificate.skills || "[]"),
-      credentialId: certificate.credential_id,
-      credentialUrl: certificate.credential_url,
-      imageUrl: certificate.image_url,
-      featured: Boolean(certificate.featured),
-      sortOrder: Number.isFinite(certificate.sort_order)
-        ? certificate.sort_order
-        : index
-    }));
+    const fetchViaProxy = async () => {
+      const res = await fetch("/api/certificates");
+      const contentType = res.headers.get("content-type") || "";
+      if (!res.ok || !contentType.includes("application/json")) {
+        throw new Error(`Proxy error (${res.status})`);
+      }
+      const rows = await res.json();
+      if (!Array.isArray(rows)) {
+        throw new Error(rows?.error || "Invalid proxy response");
+      }
+      return rows.map(mapCertificateRow);
+    };
+
+    const strategies = import.meta.env.PROD
+      ? [fetchViaProxy, fetchDirect, fetchDirect]
+      : [fetchDirect, fetchDirect];
+
+    let lastError = null;
+    for (const run of strategies) {
+      try {
+        const mapped = await run();
+        writeCachedCertificates(mapped);
+        return mapped;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+
+    const cached = readCachedCertificates();
+    if (cached) return cached;
+
+    throw new Error(
+      lastError?.message?.includes("Could not load certificates")
+        ? lastError.message
+        : `Could not load certificates from Supabase: ${lastError?.message || "Network error"}`
+    );
   },
 
   async create(cert) {

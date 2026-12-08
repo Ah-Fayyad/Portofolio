@@ -54,8 +54,9 @@ function OrgLogo({ cert }) {
 }
 
 export default function CertificationsPage() {
-  const [certificates, setCertificates] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const initialCached = CertificateService.getCached();
+  const [certificates, setCertificates] = useState(initialCached || []);
+  const [loading, setLoading] = useState(!initialCached);
   const [loadError, setLoadError] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
@@ -63,19 +64,25 @@ export default function CertificationsPage() {
   const [activeModalCert, setActiveModalCert] = useState(null);
   const shouldReduceMotion = useReducedMotion();
 
-  useEffect(() => {
-    async function loadCerts() {
-      try {
-        const data = await CertificateService.getAll();
-        setCertificates(data);
-      } catch (err) {
-        console.error("Failed to load certificates:", err);
+  const loadCerts = async (showSpinner = false) => {
+    if (showSpinner) setLoading(true);
+    setLoadError("");
+    try {
+      const data = await CertificateService.getAll();
+      setCertificates(data);
+    } catch (err) {
+      console.error("Failed to load certificates:", err);
+      if (certificates.length === 0) {
         setLoadError(err.message || "Could not load certificates from Supabase.");
-      } finally {
-        setLoading(false);
       }
+    } finally {
+      setLoading(false);
     }
-    loadCerts();
+  };
+
+  useEffect(() => {
+    loadCerts(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Standard predefined categories with icon helpers
@@ -267,9 +274,15 @@ export default function CertificationsPage() {
               <p className="text-xs text-muted-foreground">Loading credentials gallery...</p>
             </div>
           ) : loadError ? (
-            <div className="text-center py-20 border border-rose-500/30 rounded-3xl p-8 max-w-lg mx-auto">
+            <div className="text-center py-20 border border-rose-500/30 rounded-3xl p-8 max-w-lg mx-auto space-y-4">
               <h3 className="text-base font-bold text-rose-400">Could not load certificates</h3>
-              <p className="text-xs text-muted-foreground mt-2">{loadError}</p>
+              <p className="text-xs text-muted-foreground">{loadError}</p>
+              <button
+                onClick={() => loadCerts(true)}
+                className="px-5 py-2 rounded-xl text-xs font-semibold bg-sky-500 hover:bg-sky-600 text-white transition-colors cursor-pointer"
+              >
+                Retry
+              </button>
             </div>
           ) : filteredCerts.length === 0 ? (
             <div className="text-center py-24 border border-dashed border-border rounded-3xl p-8 max-w-lg mx-auto space-y-4">
@@ -296,7 +309,7 @@ export default function CertificationsPage() {
             <StaggerGroup
               key={`${selectedCategory}-${sortBy}-${searchTerm}`}
               className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8 items-stretch"
-              stagger={0.08}
+              stagger={0.04}
               amount="some"
             >
               {filteredCerts.map((cert) => (
@@ -316,6 +329,7 @@ export default function CertificationsPage() {
                         alt={cert.title}
                         className="w-full h-full object-contain p-2.5 transition-transform duration-500 group-hover/frame:scale-105"
                         loading="lazy"
+                        decoding="async"
                       />
                       
                       <div className="absolute inset-0 bg-slate-950/50 opacity-0 group-hover/frame:opacity-100 transition-opacity flex items-center justify-center gap-2">
@@ -327,13 +341,13 @@ export default function CertificationsPage() {
 
                       {/* Featured & Category Badges */}
                       <div className="absolute top-3 left-3 flex items-center gap-1.5">
-                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-900/80 text-sky-400 border border-sky-500/30 backdrop-blur-md">
+                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-900/90 text-sky-400 border border-sky-500/30">
                           {cert.category || "General"}
                         </span>
                       </div>
 
                       {cert.featured && (
-                        <div className="absolute top-3 right-3 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/30 backdrop-blur-md">
+                        <div className="absolute top-3 right-3 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/25 text-amber-300 border border-amber-500/30">
                           Featured
                         </div>
                       )}
